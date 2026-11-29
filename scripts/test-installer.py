@@ -3,6 +3,7 @@ import hashlib
 import os
 import json
 import signal
+import shutil
 import time
 import sys
 from pathlib import Path
@@ -57,16 +58,24 @@ with tempfile.TemporaryDirectory(prefix='ql-ash-') as directory:
     for name, value in substitutions.items():
         template = template.replace('@@' + name + '@@', value)
     assert '@@' not in template
-    for old, new in [('/usr/bin/dbclient', str(bindir/'dbclient')),
+    paths = [('/usr/bin/dbclient', str(bindir/'dbclient')),
                      ('$(id -u)', '$(' + str(bindir/'id') + ' -u)'),
                      ('logger -t quiet-lantern', str(bindir/'logger') + ' -t quiet-lantern'),
                      ('netstat -lnt', str(bindir/'netstat') + ' -lnt'),
                      ('/etc/', str(root/'etc')+'/'), ('/root', str(root/'root')),
                      ('/sbin/procd', str(root/'sbin/procd')),
-                     ('/tmp/quiet-lantern-install.lock', str(root/'lock'))]:
-        template = template.replace(old, new)
+                     ('/tmp/quiet-lantern-install.lock', str(root/'lock')),
+                     ('/tmp/quiet-lantern-harbor.lock', str(root/'harbor-lock'))]
+    def in_fixture(script):
+        for old, new in paths:
+            script = script.replace(old, new)
+        return script
+    template = in_fixture(template)
     put('install.sh', template)
-    env = dict(os.environ, PATH=str(bindir)+':/usr/bin:/bin')
+    busybox = shutil.which('busybox')
+    if not busybox:
+        raise SystemExit('BusyBox is required for the isolated installer test')
+    env = dict(os.environ, PATH=f'{bindir}:{Path(busybox).parent}:/usr/bin:/bin')
     if profile == 'home':
         check = 'fail() { exit 1; }\n' + Path('home-lan-check.sh').read_text()
         for candidate in ['192.168.80.1', '192.168.1.1', '10.42.7.1', '172.20.9.254/24']:
@@ -78,6 +87,12 @@ with tempfile.TemporaryDirectory(prefix='ql-ash-') as directory:
         put('bin/uci', '#!/bin/sh\necho '+lan+'\n')
     def run():
         return subprocess.run(['busybox', 'ash', str(root/'install.sh')], env=env, capture_output=True)
+    if '--harbor' in sys.argv or '--harbor-v4' in sys.argv:
+        assert profile == 'dacha'
+        from harbor_fixture import check_harbor
+        append = in_fixture(Path('dacha-harbor.sh').read_text())
+        check_harbor(root, put, template, append, env, existing='--harbor-v4' in sys.argv)
+        sys.exit(0)
     subprocess.run(['busybox', 'ash', '-n', str(root/'install.sh')], check=True)
     result = run()
     assert result.returncode == 0, (result.stderr, (root/'log').read_text() if (root/'log').exists() else 'no log')

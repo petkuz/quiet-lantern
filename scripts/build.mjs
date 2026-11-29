@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {derive,iterations} from '../docs/crypto.js';
 import {encodeKeyOctal} from './key-encoding.mjs';
-import {withoutLegacyIdleTimeout} from './relay-compat.mjs';
+import {appendDachaHarbor,withoutLegacyIdleTimeout} from './relay-compat.mjs';
 const relay=JSON.parse(fs.readFileSync('relay.json','utf8'));
 if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(relay.host)) throw Error('Invalid relay host');
 const dir=path.join(process.env.LOCALAPPDATA,'quiet-lantern');
@@ -24,6 +24,7 @@ for(const [profile,port] of Object.entries(relay.profiles)) {
  if(['city','dacha'].includes(profile)&&fs.existsSync(baseline)&&profiles[profile]!==withoutLegacyIdleTimeout(fs.readFileSync(baseline,'utf8'))) throw Error('Father compatibility changed beyond idle-timeout removal');
  fs.writeFileSync(path.join(dir,'private',profile+'-installer.sh'),profiles[profile]);
 }
+profiles.dacha=appendDachaHarbor(profiles.dacha);
 const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
 const key=await derive(password,salt,['encrypt']);
 const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(profiles)));
